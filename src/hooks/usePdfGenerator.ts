@@ -22,10 +22,10 @@ export const usePdfGenerator = () => {
           });
 
           doc.setFontSize(18);
-          doc.text('REPORT GENERATOR', 15, 20);
+          doc.text('Laporan Hasil Generate', 15, 20);
           
           doc.setFontSize(12);
-          doc.text(`Generated Date: ${new Date().toLocaleDateString('id-ID')}`, 15, 30);
+          doc.text(`Dibuat pada tanggal: ${new Date().toLocaleDateString('id-ID')}`, 15, 30);
 
           autoTable(doc, {
             startY: 40,

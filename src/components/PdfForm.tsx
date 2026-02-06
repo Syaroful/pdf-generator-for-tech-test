@@ -1,5 +1,7 @@
-import React, { useState, useCallback } from 'react';
-import { FormSchema, PageSize } from '../types';
+import { useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { formSchema, type FormSchema } from '../types';
 import { useCurrency } from '../hooks/useCurrency';
 import { useHistory } from '../hooks/useHistory';
 import { usePdfGenerator } from '../hooks/usePdfGenerator';
@@ -8,127 +10,79 @@ import { Select } from './ui/Select';
 import { Textarea } from './ui/Textarea';
 import { Button } from './ui/Button';
 import { Card, CardHeader, CardTitle, CardContent } from './ui/Card';
-import { FileText, Download, History } from 'lucide-react';
-
-type FormErrors = Partial<Record<keyof FormSchema, string>>;
-type TouchedFields = Partial<Record<keyof FormSchema, boolean>>;
+import { FileText, Download, History, RefreshCw } from 'lucide-react';
 
 export default function PdfForm() {
-  const [formData, setFormData] = useState<FormSchema>({
-    title: '',
-    content: '',
-    pageSize: 'A4',
-    amount: 0,
-  });
-  
-  const [errors, setErrors] = useState<FormErrors>({});
-  const [touched, setTouched] = useState<TouchedFields>({});
   const [successMessage, setSuccessMessage] = useState('');
   
   const { formatRupiah, formatRupiahDisplay } = useCurrency();
   const { history, addHistory } = useHistory();
   const { generatePdf, isGenerating } = usePdfGenerator();
 
-  const validateField = useCallback((name: keyof FormSchema, value: string | number): string | undefined => {
-    switch (name) {
-      case 'title':
-        if (!value || (typeof value === 'string' && value.length < 5)) {
-          return 'Judul minimal 5 karakter';
-        }
-        if (typeof value === 'string' && value.length > 100) {
-          return 'Judul maksimal 100 karakter';
-        }
-        return undefined;
-      case 'content':
-        if (!value || (typeof value === 'string' && value.length < 10)) {
-          return 'Deskripsi minimal 10 karakter';
-        }
-        return undefined;
-      case 'pageSize':
-        if (!value) {
-          return 'Ukuran halaman wajib dipilih';
-        }
-        return undefined;
-      case 'amount':
-        if (typeof value === 'number' && value <= 0) {
-          return 'Nominal harus lebih dari 0';
-        }
-        return undefined;
-      default:
-        return undefined;
-    }
-  }, []);
+  const {
+    register,
+    handleSubmit,
+    setValue,
+    watch,
+    formState: { errors, isValid },
+  } = useForm<FormSchema>({
+    resolver: zodResolver(formSchema),
+    mode: 'onChange',
+    defaultValues: {
+      title: '',
+      content: '',
+      pageSize: 'A4',
+      amount: 0,
+    },
+  });
 
-  const handleBlur = (name: keyof FormSchema) => {
-    setTouched((prev: TouchedFields) => ({ ...prev, [name]: true }));
-    const error = validateField(name, formData[name]);
-    setErrors((prev: FormErrors) => ({ ...prev, [name]: error }));
-  };
+  const watchedValues = watch();
+  const amountValue = watch('amount');
 
-  const handleChange = (name: keyof FormSchema, value: string | number) => {
-    setFormData((prev: FormSchema) => ({ ...prev, [name]: value }));
-    if (touched[name]) {
-      const error = validateField(name, value);
-      setErrors((prev: FormErrors) => ({ ...prev, [name]: error }));
-    }
-  };
-
+  // Handle amount input
   const handleAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value.replace(/\D/g, '');
     const numberValue = value ? parseInt(value, 10) : 0;
-    handleChange('amount', numberValue);
+    setValue('amount', numberValue, { shouldValidate: true });
   };
 
-  const isValid = useCallback((): boolean => {
-    const newErrors: FormErrors = {};
-    let hasError = false;
-    
-    (Object.keys(formData) as Array<keyof FormSchema>).forEach(key => {
-      const error = validateField(key, formData[key]);
-      if (error) {
-        newErrors[key] = error;
-        hasError = true;
-      }
-    });
-    
-    setErrors(newErrors);
-    setTouched({
-      title: true,
-      content: true,
-      pageSize: true,
-      amount: true,
-    });
-    
-    return !hasError;
-  }, [formData, validateField]);
+  // Handle select change
+  const handleSelectChange = (name: 'pageSize', value: string) => {
+    setValue(name, value as FormSchema['pageSize'], { shouldValidate: true });
+  };
 
-  const handleSubmit = async () => {
-    if (!isValid()) return;
-    
+  // Handle form submit
+  const onSubmit = async (data: FormSchema) => {
     setSuccessMessage('');
-    const result = await generatePdf(formData);
+    
+    const result = await generatePdf(data);
     
     if (result.success) {
       const newItem = {
         id: crypto.randomUUID(),
-        ...formData,
+        ...data,
         date: new Date().toISOString(),
       };
       addHistory(newItem);
       setSuccessMessage(result.message);
-      setFormData({
-        title: '',
-        content: '',
-        pageSize: 'A4',
-        amount: 0,
-      });
-      setErrors({});
-      setTouched({});
     } else {
       alert(result.message);
     }
   };
 
+  // Handle regenerate PDF from history
+  const handleRegenerate = async (item: typeof history[0]) => {
+    setSuccessMessage('');
+    const result = await generatePdf(item);
+    
+    if (result.success) {
+      setSuccessMessage(result.message);
+    } else {
+      alert(result.message);
+    }
+  };
+
+  // Format date for display
   const formatDate = (dateString: string): string => {
     const date = new Date(dateString);
     return date.toLocaleDateString('id-ID', {
@@ -140,9 +94,8 @@ export default function PdfForm() {
     });
   };
 
-  const showError = (name: keyof FormSchema): boolean => {
-    return touched[name] === true && !!errors[name];
-  };
+  // Count lines in content
+  const contentLineCount = (watchedValues.content || '').split('\n').length;
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -180,92 +133,72 @@ export default function PdfForm() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="space-y-4">
+            <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+              {/* Row 1: Page Size & Title */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Page Size */}
-                <div className="space-y-2">
-                  <label className="text-sm font-medium text-slate-700">
-                    Ukuran Halaman <span className="text-red-500">*</span>
-                  </label>
+                <FormField label="Ukuran Halaman *" error={errors.pageSize?.message}>
                   <Select
-                    value={formData.pageSize}
-                    onChange={(e) => handleChange('pageSize', e.target.value as PageSize)}
-                    error={showError('pageSize') ? errors.pageSize : undefined}
+                    {...register('pageSize')}
+                    value={watchedValues.pageSize}
+                    onChange={(e) => handleSelectChange('pageSize', e.target.value)}
+                    error={!!errors.pageSize}
                     options={['A4', 'A5', 'Letter']}
                     placeholder="Pilih ukuran..."
-                    onBlur={() => handleBlur('pageSize')}
                   />
-                </div>
+                </FormField>
 
-                {/* Judul Laporan */}
-                <div className="space-y-2">
-                  <label className="text-sm font-medium text-slate-700">
-                    Judul Laporan <span className="text-red-500">*</span>
-                  </label>
+                <FormField label="Judul Laporan *" error={errors.title?.message}>
                   <Input
-                    value={formData.title}
-                    onChange={(e) => handleChange('title', e.target.value)}
+                    {...register('title')}
                     placeholder="Masukkan judul laporan..."
-                    error={showError('title') ? errors.title : undefined}
+                    error={!!errors.title}
                     maxLength={100}
-                    onBlur={() => handleBlur('title')}
                   />
-                </div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {watchedValues.title.length}/100 karakter
+                  </p>
+                </FormField>
               </div>
 
-              {/* Deskripsi */}
-              <div className="space-y-2">
-                <label className="text-sm font-medium text-slate-700">
-                  Deskripsi / Isi Laporan <span className="text-red-500">*</span>
-                </label>
+              {/* Row 2: Content */}
+              <FormField label="Deskripsi / Isi Laporan *" error={errors.content?.message}>
                 <Textarea
-                  value={formData.content}
-                  onChange={(e) => handleChange('content', e.target.value)}
+                  {...register('content')}
                   placeholder="Masukkan isi laporan..."
-                  error={showError('content') ? errors.content : undefined}
+                  error={!!errors.content}
                   className="min-h-[100px]"
-                  onBlur={() => handleBlur('content')}
                 />
-                <p className="text-xs text-slate-500">
-                  {formData.content.length}/10 minimal karakter
+                <p className="text-xs text-slate-500 mt-1">
+                  {contentLineCount}/4 baris • {watchedValues.content.length}/200 karakter
                 </p>
-              </div>
+              </FormField>
 
-              {/* Nominal */}
-              <div className="space-y-2">
-                <label className="text-sm font-medium text-slate-700">
-                  Nominal (Rp) <span className="text-red-500">*</span>
-                </label>
+              {/* Row 3: Amount */}
+              <FormField label="Nominal (Rp) *" error={errors.amount?.message}>
                 <div className="relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 font-medium">
-                    Rp
-                  </span>
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 font-medium">Rp</span>
                   <input
                     type="text"
-                    value={formData.amount > 0 ? formatRupiahDisplay(formData.amount) : ''}
+                    value={amountValue > 0 ? formatRupiahDisplay(amountValue) : ''}
                     onChange={handleAmountChange}
                     placeholder="0"
                     className={`w-full h-10 pl-10 pr-4 rounded-md border bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:ring-offset-2 transition-colors ${
-                        showError('amount') ? 'border-red-500 focus:ring-red-500' : 'border-slate-200'
-                      }`}
-                    onBlur={() => handleBlur('amount')}
+                      errors.amount ? 'border-red-500 focus:ring-red-500' : 'border-slate-200'
+                    }`}
                   />
                 </div>
-                {showError('amount') && (
-                  <p className="text-xs text-red-500">{errors.amount}</p>
-                )}
-              </div>
+              </FormField>
 
               {/* Submit Button */}
               <Button
-                onClick={handleSubmit}
+                type="submit"
                 className="w-full md:w-auto mt-4"
-                disabled={isGenerating}
+                disabled={!isValid || isGenerating}
                 loading={isGenerating}
               >
                 Generate PDF
               </Button>
-            </div>
+            </form>
           </CardContent>
         </Card>
 
@@ -284,47 +217,105 @@ export default function PdfForm() {
                 <p className="text-sm">Belum ada riwayat generate</p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b bg-slate-50">
-                      <th className="text-left py-3 px-4 font-medium text-slate-600">No</th>
-                      <th className="text-left py-3 px-4 font-medium text-slate-600">Judul</th>
-                      <th className="text-left py-3 px-4 font-medium text-slate-600">Size</th>
-                      <th className="text-left py-3 px-4 font-medium text-slate-600">Nominal</th>
-                      <th className="text-left py-3 px-4 font-medium text-slate-600">Tanggal</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {history.map((item, index) => (
-                      <tr
-                        key={item.id}
-                        className="border-b last:border-0 hover:bg-slate-50 transition-colors"
-                      >
-                        <td className="py-3 px-4 text-slate-700">{index + 1}</td>
-                        <td className="py-3 px-4 text-slate-900 font-medium max-w-[200px] truncate">
-                          {item.title}
-                        </td>
-                        <td className="py-3 px-4">
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
-                            {item.pageSize}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-slate-700">
-                          {formatRupiah(item.amount)}
-                        </td>
-                        <td className="py-3 px-4 text-slate-500">
-                          {formatDate(item.date)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <HistoryTable
+                history={history}
+                formatRupiah={formatRupiah}
+                formatDate={formatDate}
+                onRegenerate={handleRegenerate}
+                isRegenerating={isGenerating}
+              />
             )}
           </CardContent>
         </Card>
       </main>
+    </div>
+  );
+}
+
+// Form Field Component
+interface FormFieldProps {
+  label: string;
+  error?: string;
+  children: React.ReactNode;
+}
+
+function FormField({ label, error, children }: FormFieldProps) {
+  return (
+    <div className="space-y-2">
+      <label className="text-sm font-medium text-slate-700">
+        {label}
+      </label>
+      {children}
+      {error && <p className="text-xs text-red-500">{error}</p>}
+    </div>
+  );
+}
+
+// History Table Component
+interface HistoryTableProps {
+  history: Array<{
+    id: string;
+    title: string;
+    content: string;
+    pageSize: string;
+    amount: number;
+    date: string;
+  }>;
+  formatRupiah: (amount: number) => string;
+  formatDate: (date: string) => string;
+  onRegenerate: (item: any) => void;
+  isRegenerating: boolean;
+}
+
+function HistoryTable({ history, formatRupiah, formatDate, onRegenerate, isRegenerating }: HistoryTableProps) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b bg-slate-50">
+            <th className="text-left py-3 px-4 font-medium text-slate-600">No</th>
+            <th className="text-left py-3 px-4 font-medium text-slate-600">Judul</th>
+            <th className="text-left py-3 px-4 font-medium text-slate-600">Size</th>
+            <th className="text-left py-3 px-4 font-medium text-slate-600">Nominal</th>
+            <th className="text-left py-3 px-4 font-medium text-slate-600">Tanggal</th>
+            <th className="text-left py-3 px-4 font-medium text-slate-600">Aksi</th>
+          </tr>
+        </thead>
+        <tbody>
+          {history.map((item, index) => (
+            <tr
+              key={item.id}
+              className="border-b last:border-0 hover:bg-slate-50 transition-colors"
+            >
+              <td className="py-3 px-4 text-slate-700">{index + 1}</td>
+              <td className="py-3 px-4 text-slate-900 font-medium max-w-[200px] truncate">
+                {item.title}
+              </td>
+              <td className="py-3 px-4">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
+                  {item.pageSize}
+                </span>
+              </td>
+              <td className="py-3 px-4 text-slate-700">
+                {formatRupiah(item.amount)}
+              </td>
+              <td className="py-3 px-4 text-slate-500">
+                {formatDate(item.date)}
+              </td>
+              <td className="py-3 px-4">
+                <button
+                  onClick={() => onRegenerate(item)}
+                  disabled={isRegenerating}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 rounded transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Export
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
